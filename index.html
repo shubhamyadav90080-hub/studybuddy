@@ -81,23 +81,47 @@ async function fetchTimeout(url, options, ms){
   }
 }
 
-async function getModel(key){
-  const res = await fetchTimeout(
-    'https://generativelanguage.googleapis.com/v1beta/models',
-    { headers: { 'x-goog-api-key': key } },
-    10000
-  );
-  const data = await res.json().catch(()=>({}));
-  if(!res.ok) throw new Error(data.error?.message || ('ListModels HTTP ' + res.status));
+async function getTextModels(key){
+  let pageToken = '';
+  let all = [];
+  for(let i=0; i<5; i++){
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models' + (pageToken ? '?pageToken=' + encodeURIComponent(pageToken) : '');
+    const res = await fetchTimeout(url, { headers: { 'x-goog-api-key': key } }, 10000);
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.error?.message || ('ListModels HTTP ' + res.status));
+    all = all.concat(data.models || []);
+    if(!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
 
-  const list = (data.models || [])
+  const names = all
     .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map(m => m.name.replace('models/',''));
+    .map(m => m.name.replace('models/',''))
+    .filter(m => {
+      const l = m.toLowerCase();
+      return !l.includes('tts') && !l.includes('audio') && !l.includes('embedding') && !l.includes('veo') && !l.includes('imagen');
+    });
 
-  if(!list.length) throw new Error('Is key par koi model available nahi hai');
+  const preferred = [
+    'gemini-2.5-flash',
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3-flash-preview',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
+    'gemini-1.5-flash',
+    'gemini-2.5-pro'
+  ];
 
-  const flash = list.filter(m => m.toLowerCase().includes('flash'));
-  return (flash[0] || list[0]);
+  const ordered = [];
+  preferred.forEach(p => { if(names.includes(p)) ordered.push(p); });
+  names.filter(m => m.toLowerCase().includes('flash')).forEach(m => { if(!ordered.includes(m)) ordered.push(m); });
+  names.forEach(m => { if(!ordered.includes(m)) ordered.push(m); });
+
+  if(!ordered.length) throw new Error('Is key par koi text model available nahi hai.');
+  return ordered;
 }
 
 async function run(action){
@@ -120,30 +144,37 @@ async function run(action){
   if(action === 'Summarize') prompt = 'Short summary in bullet points:\n\n' + notes;
   if(action === 'Quiz Me') prompt = '3 multiple-choice questions with answers:\n\n' + notes;
 
+  let lastErr = '';
   try {
-    const model = await getModel(key);
-    outMeta.textContent = 'Model: ' + model;
-
-    const res = await fetchTimeout(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': key
-        },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-      },
-      15000
-    );
-
-    const data = await res.json().catch(()=>({}));
-    if(!res.ok) throw new Error(data.error?.message || ('HTTP ' + res.status));
-
-    const ans = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if(!ans) throw new Error('Jawab khaali aaya');
-
-    outText.textContent = ans;
+    const models = await getTextModels(key);
+    for(const model of models.slice(0, 6)){
+      try {
+        outMeta.textContent = 'Model: ' + model;
+        const res = await fetchTimeout(
+          'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }]
+            })
+          },
+          15000
+        );
+        const data = await res.json().catch(()=>({}));
+        if(!res.ok) throw new Error(data.error?.message || ('HTTP ' + res.status));
+        const ans = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if(!ans) throw new Error('Jawab khaali aaya');
+        outText.textContent = ans;
+        return;
+      } catch(e){
+        lastErr = model + ': ' + e.message;
+      }
+    }
+    throw new Error(lastErr || 'Koi model jawab nahi de paya');
   } catch(e){
     outText.textContent = 'Error: ' + (e.name === 'AbortError' ? 'Timeout (internet ya server slow hai)' : e.message);
   } finally {
