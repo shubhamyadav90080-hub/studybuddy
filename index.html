@@ -12,28 +12,21 @@
   textarea{width:100%;height:110px;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:15px}
   .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
   button{flex:1;padding:12px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-size:15px;font-weight:bold}
-  button:disabled{opacity:.6}
   .card{background:#fff;padding:14px;border-radius:12px;margin-top:12px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
   .disclaimer{font-size:12px;color:#555;margin-top:8px}
   .small-btn{padding:6px 10px;font-size:12px;border-radius:8px;flex:none;background:#ef4444}
   .history-item{border-bottom:1px solid #e5e7eb;padding:10px 0}
-  .history-item:last-child{border-bottom:none}
   .title{font-weight:bold;color:#1d4ed8}
-  .settings input{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-top:6px}
   .loading{color:#1d4ed8;font-weight:bold}
 </style>
 </head>
 <body>
 <header>StudyBuddy AI</header>
 <div class="wrap">
-
-  <div class="card settings">
-    <div class="title">Gemini API Key (Free)</div>
-    <input id="apiKey" type="password" placeholder="Apni Gemini API key yahan paste karo">
-    <button style="margin-top:8px" onclick="saveKey()">Save Key</button>
-    <div class="disclaimer">Key sirf aapke phone me save hoti hai.</div>
+  <div class="card">
+    <div class="title">Free AI Study Helper (No Key Needed)</div>
+    <div class="disclaimer" style="margin-top:4px">Apne notes ya topic likho aur buttons dabao. Koi API key nahi chahiye!</div>
   </div>
-
   <div class="card">
     <textarea id="notes" placeholder="Apne notes ya topic yahan likho..."></textarea>
     <div class="row">
@@ -43,73 +36,70 @@
     </div>
     <div class="disclaimer">⚠️ AI-generated content galat ho sakta hai. Apni book ya teacher se verify karein.</div>
   </div>
-
   <div id="output" class="card" style="display:none">
     <div class="title" id="outTitle">Answer</div>
     <div id="outText" style="white-space:pre-wrap;margin-top:8px"></div>
     <button class="small-btn" style="margin-top:10px" onclick="reportContent()">Report</button>
   </div>
-
   <div class="card">
     <div class="title">History</div>
     <div id="history"></div>
   </div>
 </div>
-
 <script>
-let apiKey = localStorage.getItem('geminiKey') || '';
-document.getElementById('apiKey').value = apiKey;
-
-function saveKey(){
-  apiKey = document.getElementById('apiKey').value.trim();
-  localStorage.setItem('geminiKey', apiKey);
-  alert('API Key saved!');
-}
-
 function loadHistory(){
   const h = JSON.parse(localStorage.getItem('studyHistory') || '[]');
   const box = document.getElementById('history');
-  box.innerHTML = h.length ? '' : '<p style="color:#666">Abhi koi history nahi hai.</p>';
+  box.innerHTML = '';
+  if(!h.length){
+    const p = document.createElement('p');
+    p.style.color = '#666';
+    p.textContent = 'Abhi koi history nahi hai.';
+    box.appendChild(p);
+    return;
+  }
   h.slice().reverse().forEach(item=>{
     const d = document.createElement('div');
     d.className = 'history-item';
-    d.innerHTML = `<div class="title">${item.action}: ${item.topic}</div><div style="margin-top:4px">${item.answer}</div>`;
+    const t = document.createElement('div');
+    t.className = 'title';
+    t.textContent = item.action + ': ' + item.topic;
+    const a = document.createElement('div');
+    a.style.marginTop = '4px';
+    a.style.whiteSpace = 'pre-wrap';
+    a.textContent = item.answer;
+    d.appendChild(t); d.appendChild(a);
     box.appendChild(d);
   });
 }
-
+async function askFreeAI(prompt){
+  const res = await fetch('https://text.pollinations.ai/openai', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ model: 'openai', messages: [{role: 'user', content: prompt}] })
+  });
+  if(!res.ok) throw new Error('Server busy hai, 10 second baad try karo.');
+  const data = await res.json();
+  const text = data.choices?.[0]?.message?.content;
+  if(!text) throw new Error('Jawab nahi mila.');
+  return text;
+}
 async function run(action){
   const notes = document.getElementById('notes').value.trim();
   if(!notes){ alert('Pehle notes ya topic likho'); return; }
-  if(!apiKey){ alert('Pehle upar Gemini API Key save karo'); return; }
-
   const out = document.getElementById('output');
   const outText = document.getElementById('outText');
   const outTitle = document.getElementById('outTitle');
   out.style.display = 'block';
-  outTitle.innerText = action;
+  outTitle.textContent = action;
   outText.innerHTML = '<span class="loading">AI soch raha hai...</span>';
-
   let prompt = '';
-  if(action === 'Explain') prompt = `Explain the following study notes in simple language:\n\n${notes}`;
-  if(action === 'Summarize') prompt = `Give a short summary of key points in bullet points:\n\n${notes}`;
-  if(action === 'Quiz Me') prompt = `Create 3 multiple-choice questions (with 4 options and correct answer below) from:\n\n${notes}`;
-
+  if(action === 'Explain') prompt = 'Explain these study notes in simple language:\n\n' + notes;
+  if(action === 'Summarize') prompt = 'Give a short summary of key points in bullet points:\n\n' + notes;
+  if(action === 'Quiz Me') prompt = 'Create 3 multiple-choice questions (with options and answers) from:\n\n' + notes;
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }]
-      })
-    });
-    const data = await res.json();
-    if(!res.ok){
-      throw new Error(data.error?.message || 'API error');
-    }
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || 'Koi jawab nahi mila';
+    const text = await askFreeAI(prompt);
     outText.textContent = text;
-
     const hist = JSON.parse(localStorage.getItem('studyHistory') || '[]');
     hist.push({action, topic: notes.slice(0,60), answer: text});
     localStorage.setItem('studyHistory', JSON.stringify(hist));
@@ -118,11 +108,7 @@ async function run(action){
     outText.textContent = 'Error: ' + e.message;
   }
 }
-
-function reportContent(){
-  alert('Report bhej diya gaya hai. Dhanyawad!');
-}
-
+function reportContent(){ alert('Report bhej diya gaya. Dhanyawad!'); }
 loadHistory();
 </script>
 </body>
