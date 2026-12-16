@@ -26,14 +26,10 @@
 <div class="wrap">
 
   <div class="card">
-    <div class="title">Free AI Study Helper</div>
-    <div class="disclaimer" style="margin-top:4px">Apne notes ya topic likho aur buttons dabao. Basic use bina key ke chalega.</div>
-    <div style="margin-top:10px">
-      <label class="disclaimer">Pollinations API Key (Optional, free hai):</label>
-      <input id="pkey" type="password" placeholder="sk_... key yahan paste karo (optional)">
-      <button style="margin-top:8px" onclick="saveKey()">Save Key</button>
-      <div class="disclaimer">Key bina bhi try kar sakte ho. Agar "busy" aaye to free key daal do.</div>
-    </div>
+    <div class="title">Gemini API Key (Free)</div>
+    <input id="apiKey" type="password" placeholder="Apni Gemini API key yahan paste karo">
+    <button style="margin-top:8px" onclick="saveKey()">Save Key</button>
+    <div class="disclaimer">Key sirf aapke phone me save hoti hai.</div>
   </div>
 
   <div class="card">
@@ -59,6 +55,13 @@
 </div>
 
 <script>
+function saveKey(){
+  const k = document.getElementById('apiKey').value.trim();
+  localStorage.setItem('geminiKey', k);
+  alert('API Key saved!');
+}
+document.getElementById('apiKey').value = localStorage.getItem('geminiKey') || '';
+
 function loadHistory(){
   const h = JSON.parse(localStorage.getItem('studyHistory') || '[]');
   const box = document.getElementById('history');
@@ -85,43 +88,40 @@ function loadHistory(){
   });
 }
 
-function saveKey(){
-  const k = document.getElementById('pkey').value.trim();
-  localStorage.setItem('pollinationsKey', k);
-  alert(k ? 'Key saved!' : 'Key hata di gayi.');
-}
-document.getElementById('pkey').value = localStorage.getItem('pollinationsKey') || '';
-
-async function askAI(prompt){
-  const key = (localStorage.getItem('pollinationsKey') || '').trim();
-
-  if(key){
-    const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + key
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-5.4-nano',
-        messages: [{ role: 'user', content: prompt }]
-      })
-    });
-    if(!res.ok) throw new Error('Key wala request fail hua. Key check karo.');
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content || 'Jawab nahi mila.';
+async function askGemini(prompt, key){
+  const models = ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash'];
+  let lastErr = '';
+  for(const model of models){
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      });
+      const data = await res.json();
+      if(res.ok){
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if(text) return text;
+      } else {
+        lastErr = data.error?.message || ('Error ' + res.status);
+      }
+    } catch(e){
+      lastErr = e.message;
+    }
   }
-
-  const shortPrompt = prompt.length > 1000 ? prompt.slice(0, 1000) : prompt;
-  const url = 'https://gen.pollinations.ai/text/' + encodeURIComponent(shortPrompt);
-  const res = await fetch(url);
-  if(!res.ok) throw new Error('Free server busy hai. 10 second baad try karo ya free key daal do.');
-  return await res.text();
+  throw new Error(lastErr || 'Gemini se jawab nahi mila');
 }
 
 async function run(action){
   const notes = document.getElementById('notes').value.trim();
   if(!notes){ alert('Pehle notes ya topic likho'); return; }
+  const key = (localStorage.getItem('geminiKey') || '').trim();
+  if(!key){ alert('Pehle upar Gemini API Key paste karke Save Key dabao'); return; }
 
   const out = document.getElementById('output');
   const outText = document.getElementById('outText');
@@ -136,7 +136,7 @@ async function run(action){
   if(action === 'Quiz Me') prompt = 'Create 3 multiple-choice questions (with options and answers) from:\n\n' + notes;
 
   try {
-    const text = await askAI(prompt);
+    const text = await askGemini(prompt, key);
     outText.textContent = text;
     const hist = JSON.parse(localStorage.getItem('studyHistory') || '[]');
     hist.push({action, topic: notes.slice(0,60), answer: text});
