@@ -12,13 +12,14 @@
   textarea{width:100%;height:110px;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:15px}
   .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
   button{flex:1;padding:12px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-size:15px;font-weight:bold}
+  button:disabled{opacity:.6}
   .card{background:#fff;padding:14px;border-radius:12px;margin-top:12px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
   .disclaimer{font-size:12px;color:#555;margin-top:8px}
   .small-btn{padding:6px 10px;font-size:12px;border-radius:8px;flex:none;background:#ef4444;color:#fff;border:none}
   .history-item{border-bottom:1px solid #e5e7eb;padding:10px 0}
   .title{font-weight:bold;color:#1d4ed8}
   .loading{color:#1d4ed8;font-weight:bold}
-  input[type=password]{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-top:6px}
+  input[type=password]{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-top:6px;font-size:14px}
 </style>
 </head>
 <body>
@@ -26,26 +27,26 @@
 <div class="wrap">
 
   <div class="card">
-    <div class="title">Gemini API Key (Free)</div>
+    <div class="title">Gemini API Key</div>
     <input id="apiKey" type="password" placeholder="Apni Gemini API key yahan paste karo">
     <button style="margin-top:8px" onclick="saveKey()">Save Key</button>
-    <div class="disclaimer">Key sirf aapke phone me save hoti hai.</div>
+    <div class="disclaimer">Key sirf aapke phone me save rehti hai.</div>
   </div>
 
   <div class="card">
     <textarea id="notes" placeholder="Apne notes ya topic yahan likho..."></textarea>
     <div class="row">
-      <button onclick="run('Explain')">Explain</button>
-      <button onclick="run('Summarize')">Summarize</button>
-      <button onclick="run('Quiz Me')">Quiz Me</button>
+      <button id="btn1" onclick="run('Explain')">Explain</button>
+      <button id="btn2" onclick="run('Summarize')">Summarize</button>
+      <button id="btn3" onclick="run('Quiz Me')">Quiz Me</button>
     </div>
-    <div class="disclaimer">⚠️ AI-generated content galat ho sakta hai. Apni book ya teacher se verify karein.</div>
+    <div class="disclaimer">⚠️ AI content galat ho sakta hai. Book/teacher se verify karein.</div>
   </div>
 
   <div id="output" class="card" style="display:none">
     <div class="title" id="outTitle">Answer</div>
     <div id="outText" style="white-space:pre-wrap;margin-top:8px"></div>
-    <button class="small-btn" style="margin-top:10px" onclick="reportContent()">Report</button>
+    <button class="small-btn" style="margin-top:10px" onclick="alert('Report bhej diya!')">Report</button>
   </div>
 
   <div class="card">
@@ -55,98 +56,99 @@
 </div>
 
 <script>
+const saved = (localStorage.getItem('geminiKey') || '').trim();
+document.getElementById('apiKey').value = saved;
+
 function saveKey(){
   const k = document.getElementById('apiKey').value.trim();
   localStorage.setItem('geminiKey', k);
-  alert('API Key saved!');
+  alert(k ? 'Key saved!' : 'Key empty hai');
 }
-document.getElementById('apiKey').value = localStorage.getItem('geminiKey') || '';
 
-function loadHistory(){
-  const h = JSON.parse(localStorage.getItem('studyHistory') || '[]');
-  const box = document.getElementById('history');
-  box.innerHTML = '';
-  if(!h.length){
-    const p = document.createElement('p');
-    p.style.color = '#666';
-    p.textContent = 'Abhi koi history nahi hai.';
-    box.appendChild(p);
-    return;
+function setBtn(on){
+  document.getElementById('btn1').disabled = on;
+  document.getElementById('btn2').disabled = on;
+  document.getElementById('btn3').disabled = on;
+}
+
+async function apiFetch(url, key, mode, options={}){
+  const headers = Object.assign({'Content-Type':'application/json'}, options.headers||{});
+  if(mode === 'bearer') headers['Authorization'] = 'Bearer ' + key;
+  else headers['x-goog-api-key'] = key;
+  const res = await fetch(url, Object.assign({}, options, {headers}));
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok){
+    throw new Error(data.error?.message || ('HTTP ' + res.status));
   }
-  h.slice().reverse().forEach(item=>{
-    const d = document.createElement('div');
-    d.className = 'history-item';
-    const t = document.createElement('div');
-    t.className = 'title';
-    t.textContent = item.action + ': ' + item.topic;
-    const a = document.createElement('div');
-    a.style.marginTop = '4px';
-    a.style.whiteSpace = 'pre-wrap';
-    a.textContent = item.answer;
-    d.appendChild(t); d.appendChild(a);
-    box.appendChild(d);
-  });
+  return data;
 }
 
-const models = ['gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-2.5-flash'];
-const modes = ['apikey', 'bearer'];
+async function pickModelAndRun(prompt, key){
+  const modes = ['apikey', 'bearer'];
+  let lastErr = '';
+
+  for(const mode of modes){
     try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': key
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }]
-        })
-      });
-      const data = await res.json();
-      if(res.ok){
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if(text) return text;
-      } else {
-        lastErr = data.error?.message || ('Error ' + res.status);
+      const list = await apiFetch('https://generativelanguage.googleapis.com/v1beta/models', key, mode);
+      const models = (list.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map(m => m.name.replace('models/',''));
+
+      if(!models.length) throw new Error('Is key par koi generateContent model available nahi hai.');
+
+      const preferred = [
+        ...models.filter(m => m.includes('flash') && !m.includes('thinking')),
+        ...models.filter(m => m.includes('flash')),
+        ...models
+      ];
+
+      for(const model of preferred){
+        try {
+          const data = await apiFetch(
+            'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
+            key, mode,
+            { method:'POST', body: JSON.stringify({ contents:[{parts:[{text:prompt}]}] }) }
+          );
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          if(text) return text;
+        } catch(e){
+          lastErr = model + ': ' + e.message;
+        }
       }
     } catch(e){
       lastErr = e.message;
     }
   }
-  throw new Error(lastErr || 'Gemini se jawab nahi mila');
+  throw new Error(lastErr || 'Jawab nahi mila');
 }
 
 async function run(action){
   const notes = document.getElementById('notes').value.trim();
-  if(!notes){ alert('Pehle notes ya topic likho'); return; }
   const key = (localStorage.getItem('geminiKey') || '').trim();
-  if(!key){ alert('Pehle upar Gemini API Key paste karke Save Key dabao'); return; }
+  if(!notes){ alert('Pehle topic ya notes likho'); return; }
+  if(!key){ alert('Pehle upar API key save karo'); return; }
 
   const out = document.getElementById('output');
   const outText = document.getElementById('outText');
-  const outTitle = document.getElementById('outTitle');
+  document.getElementById('outTitle').textContent = action;
   out.style.display = 'block';
-  outTitle.textContent = action;
   outText.innerHTML = '<span class="loading">AI soch raha hai...</span>';
+  setBtn(true);
 
   let prompt = '';
-  if(action === 'Explain') prompt = 'Explain these study notes in simple language:\n\n' + notes;
-  if(action === 'Summarize') prompt = 'Give a short summary of key points in bullet points:\n\n' + notes;
-  if(action === 'Quiz Me') prompt = 'Create 3 multiple-choice questions (with options and answers) from:\n\n' + notes;
+  if(action === 'Explain') prompt = 'Explain in simple language:\n\n' + notes;
+  if(action === 'Summarize') prompt = 'Short summary in bullet points:\n\n' + notes;
+  if(action === 'Quiz Me') prompt = '3 multiple-choice questions with answers:\n\n' + notes;
 
   try {
-    const text = await askGemini(prompt, key);
-    outText.textContent = text;
-    const hist = JSON.parse(localStorage.getItem('studyHistory') || '[]');
-    hist.push({action, topic: notes.slice(0,60), answer: text});
-    localStorage.setItem('studyHistory', JSON.stringify(hist));
-    loadHistory();
+    const ans = await pickModelAndRun(prompt, key);
+    outText.textContent = ans;
   } catch(e){
     outText.textContent = 'Error: ' + e.message;
+  } finally {
+    setBtn(false);
   }
 }
-
-function reportContent(){ alert('Report bhej diya gaya. Dhanyawad!'); }
-loadHistory();
 </script>
 </body>
 </html>
