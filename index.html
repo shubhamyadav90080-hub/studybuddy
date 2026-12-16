@@ -16,10 +16,10 @@
   .card{background:#fff;padding:14px;border-radius:12px;margin-top:12px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
   .disclaimer{font-size:12px;color:#555;margin-top:8px}
   .small-btn{padding:6px 10px;font-size:12px;border-radius:8px;flex:none;background:#ef4444;color:#fff;border:none}
-  .history-item{border-bottom:1px solid #e5e7eb;padding:10px 0}
   .title{font-weight:bold;color:#1d4ed8}
   .loading{color:#1d4ed8;font-weight:bold}
   input[type=password]{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin-top:6px;font-size:14px}
+  .meta{font-size:11px;color:#666;margin-top:6px}
 </style>
 </head>
 <body>
@@ -45,6 +45,7 @@
 
   <div id="output" class="card" style="display:none">
     <div class="title" id="outTitle">Answer</div>
+    <div class="meta" id="outMeta"></div>
     <div id="outText" style="white-space:pre-wrap;margin-top:8px"></div>
     <button class="small-btn" style="margin-top:10px" onclick="alert('Report bhej diya!')">Report</button>
   </div>
@@ -56,8 +57,7 @@
 </div>
 
 <script>
-const saved = (localStorage.getItem('geminiKey') || '').trim();
-document.getElementById('apiKey').value = saved;
+document.getElementById('apiKey').value = localStorage.getItem('geminiKey') || '';
 
 function saveKey(){
   const k = document.getElementById('apiKey').value.trim();
@@ -71,55 +71,33 @@ function setBtn(on){
   document.getElementById('btn3').disabled = on;
 }
 
-async function apiFetch(url, key, mode, options={}){
-  const headers = Object.assign({'Content-Type':'application/json'}, options.headers||{});
-  if(mode === 'bearer') headers['Authorization'] = 'Bearer ' + key;
-  else headers['x-goog-api-key'] = key;
-  const res = await fetch(url, Object.assign({}, options, {headers}));
-  const data = await res.json().catch(()=>({}));
-  if(!res.ok){
-    throw new Error(data.error?.message || ('HTTP ' + res.status));
+async function fetchTimeout(url, options, ms){
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort(), ms);
+  try {
+    return await fetch(url, Object.assign({}, options, {signal: ctrl.signal}));
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 
-async function pickModelAndRun(prompt, key){
-  const modes = ['apikey', 'bearer'];
-  let lastErr = '';
+async function getModel(key){
+  const res = await fetchTimeout(
+    'https://generativelanguage.googleapis.com/v1beta/models',
+    { headers: { 'x-goog-api-key': key } },
+    10000
+  );
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error?.message || ('ListModels HTTP ' + res.status));
 
-  for(const mode of modes){
-    try {
-      const list = await apiFetch('https://generativelanguage.googleapis.com/v1beta/models', key, mode);
-      const models = (list.models || [])
-        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-        .map(m => m.name.replace('models/',''));
+  const list = (data.models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map(m => m.name.replace('models/',''));
 
-      if(!models.length) throw new Error('Is key par koi generateContent model available nahi hai.');
+  if(!list.length) throw new Error('Is key par koi model available nahi hai');
 
-      const preferred = [
-        ...models.filter(m => m.includes('flash') && !m.includes('thinking')),
-        ...models.filter(m => m.includes('flash')),
-        ...models
-      ];
-
-      for(const model of preferred){
-        try {
-          const data = await apiFetch(
-            'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
-            key, mode,
-            { method:'POST', body: JSON.stringify({ contents:[{parts:[{text:prompt}]}] }) }
-          );
-          const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-          if(text) return text;
-        } catch(e){
-          lastErr = model + ': ' + e.message;
-        }
-      }
-    } catch(e){
-      lastErr = e.message;
-    }
-  }
-  throw new Error(lastErr || 'Jawab nahi mila');
+  const flash = list.filter(m => m.toLowerCase().includes('flash'));
+  return (flash[0] || list[0]);
 }
 
 async function run(action){
@@ -130,8 +108,10 @@ async function run(action){
 
   const out = document.getElementById('output');
   const outText = document.getElementById('outText');
+  const outMeta = document.getElementById('outMeta');
   document.getElementById('outTitle').textContent = action;
   out.style.display = 'block';
+  outMeta.textContent = '';
   outText.innerHTML = '<span class="loading">AI soch raha hai...</span>';
   setBtn(true);
 
@@ -141,10 +121,31 @@ async function run(action){
   if(action === 'Quiz Me') prompt = '3 multiple-choice questions with answers:\n\n' + notes;
 
   try {
-    const ans = await pickModelAndRun(prompt, key);
+    const model = await getModel(key);
+    outMeta.textContent = 'Model: ' + model;
+
+    const res = await fetchTimeout(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key
+        },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+      },
+      15000
+    );
+
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.error?.message || ('HTTP ' + res.status));
+
+    const ans = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if(!ans) throw new Error('Jawab khaali aaya');
+
     outText.textContent = ans;
   } catch(e){
-    outText.textContent = 'Error: ' + e.message;
+    outText.textContent = 'Error: ' + (e.name === 'AbortError' ? 'Timeout (internet ya server slow hai)' : e.message);
   } finally {
     setBtn(false);
   }
